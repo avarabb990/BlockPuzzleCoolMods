@@ -7,7 +7,7 @@ An unofficial mod menu for the browser game [Block Puzzle](https://aaffffffffff1
 - Auto-solver with optional auto-advance
 - Infinite scissors
 - Block skins and a custom color picker
-- Level builder with shareable level codes
+- Level builder with share links and level codes
 - Save backup and restore
 - Reset board and Classic / Current effect toggle
 
@@ -17,6 +17,13 @@ An unofficial mod menu for the browser game [Block Puzzle](https://aaffffffffff1
 3. Paste the contents of `block-puzzle-mod.js` and press Enter. Chrome may first ask you to type `allow pasting`.
 
 Only paste scripts into your console if you trust them. Read the code first.
+
+## Sharing levels
+1. In the builder, make a level and click **Copy link**.
+2. Your friend opens the link and pastes the mod into the console.
+3. The level loads by itself.
+
+The link alone opens the normal game. It only works with the mod.
 
 ## Good to know
 - **Unlock All** changes your saved progress. It downloads a backup first if you are below level 30.
