@@ -84,7 +84,7 @@
     <p>Fill the board. Each color is one block.</p><div class="grid" id="bgrid"></div>
     <p>Decoy blocks to trash (at least 1).</p><div class="grid" id="dgrid"></div>
     <div class="row"><button data-b="play">▶ Play</button><button data-b="clear">Clear</button>
-      <button data-b="export">Copy code</button><button data-b="import">Load code</button></div>
+      <button data-b="link">🔗 Copy link</button><button data-b="export">Copy code</button><button data-b="import">Load code</button></div>
     <div id="msg"></div></div>`;
   css.textContent += `
     #builder{position:fixed;inset:0;display:none;place-items:center;background:#0009;z-index:100;color:#e8eaf2;font:13px system-ui,sans-serif;user-select:none}
@@ -267,6 +267,17 @@
     return { n: d.n, cuts: d.cuts, blocks: [...solution.map(b => ({ ...b, sol: { x: b.x0, y: b.y0 } })), ...decoys.map(b => ({ ...b, sol: null }))] };
   }
 
+  // Share links: #level=<size>.<scissors>.<board>.<decoys>, one character per square.
+  const pack = d => [d.n, d.cuts, ...[d.board, d.extra].map(a => a.map(c => c < 0 ? '_' : c.toString(12)).join(''))].join('.');
+  const linkFor = d => location.origin + location.pathname + '#level=' + pack(d);
+  function unpack(text) {
+    const m = /#level=([4-7])\.([0-3])\.([0-9ab_]+)\.([0-9ab_]+)/.exec(text);
+    if (!m) return null;
+    const cells = str => [...str].map(c => c === '_' ? -1 : parseInt(c, 12));
+    const d = { n: +m[1], cuts: +m[2], board: cells(m[3]), extra: cells(m[4]) };
+    return valid(d) ? d : null;
+  }
+
   // While a custom level runs, the game is not allowed to write progress.
   function sandbox() {
     const W = win(), proto = W.Storage.prototype, set = proto.setItem;
@@ -300,11 +311,11 @@
     el('#levelLabel').textContent = 'Custom';
   }
 
-  async function playCustom() {
+  async function playCustom(data = draft) {
     if (busy) return;
     busy = true;
     try {
-      const level = compile(draft);
+      const level = compile(data);
       stop();
       modal.style.display = 'none';
       await exitCustom();
@@ -607,12 +618,18 @@
       try { compile(draft); } catch (err) { return say(err.message); }
       playCustom();
     }
+    if (a === 'link') {
+      try { compile(draft); } catch (err) { return say(err.message); }
+      const link = linkFor(draft), show = () => prompt('Copy this link:', link);
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => say('Link copied. Your friend also needs the mod.'), show);
+      else show();
+    }
     if (a === 'export') prompt('Copy this level code:', JSON.stringify(draft));
     if (a === 'import') {
-      const text = prompt('Paste a level code:');
+      const text = prompt('Paste a level code or link:');
       if (!text) return;
       try {
-        const d = JSON.parse(text);
+        const d = unpack(text) || JSON.parse(text);
         if (!valid(d)) throw 0;
         draft = d; keep(); renderBuilder(); say('');
       } catch { say('That is not a valid level code.'); }
@@ -693,11 +710,26 @@
     header.onlostpointercapture = () => { header.onpointermove = null; frame.style.pointerEvents = ''; };
   });
 
+  // A level in the address bar loads once on start, and again if the link changes.
+  let shared = location.hash;
+  function openShared(hash) {
+    if (!hash.startsWith('#level=')) return;
+    const d = unpack(hash);
+    if (d) playCustom(d); else log('That level link is damaged.');
+  }
+  window.addEventListener('hashchange', () => openShared(location.hash));
+
   window.__bpMod = { show: () => { panel.style.display = ''; }, loadLevel, solve, stop, cfg };
   frame.addEventListener('load', () => {
     custom = null;
     waitFor(() => api() && !el('#startBtn').disabled, 30000)
-      .then(() => { $('#lv').value = current(); log('Game connected.'); })
+      .then(() => {
+        $('#lv').value = current();
+        log('Game connected.');
+        const hash = shared;
+        shared = '';
+        openShared(hash);
+      })
       .catch(e => log(e.message));
   });
   frame.src = URL_;
