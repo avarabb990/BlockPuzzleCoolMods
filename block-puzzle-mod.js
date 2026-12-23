@@ -645,44 +645,77 @@
     } finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
   }
 
-  // Mark the scissors tutorial as seen so the game stops showing "how to cut" tips
-  // (main board uses bp.cutKnown; bin world uses bp.bin.cutKnown).
-  function markCutKnown(g) {
-    const write = (store, key) => { try { store.setItem(key, '1'); } catch {} };
-    write(localStorage, 'bp.cutKnown');
-    write(localStorage, 'bp.bin.cutKnown');
+  // The game only stops showing "how to cut" after these keys are set (or after a real cut).
+  // Main: bp.cutKnown  |  Bin: bp.bin.cutKnown  — either works in bin because cutKnown() ORs them.
+  function markCutKnown() {
+    const write = (store) => {
+      try {
+        store.setItem('bp.cutKnown', '1');
+        store.setItem('bp.bin.cutKnown', '1');
+      } catch {}
+    };
+    write(localStorage);
+    try { write(win().localStorage); } catch {}
+  }
+
+  // Make cutKnown() always true inside the game iframe while the mod is loaded.
+  // (The delayed cut-intro timeout still fires if it was scheduled before the key existed —
+  //  clearHint covers that case.)
+  function installCutKnownHook() {
     try {
-      const S = win().localStorage;
-      write(S, 'bp.cutKnown');
-      write(S, 'bp.bin.cutKnown');
+      const W = win();
+      if (!W || W.__bpCutHook) return;
+      W.__bpCutHook = true;
+      const proto = W.Storage.prototype;
+      const orig = proto.getItem;
+      proto.getItem = function (key) {
+        if (key === 'bp.cutKnown' || key === 'bp.bin.cutKnown') return '1';
+        return orig.call(this, key);
+      };
+      markCutKnown();
     } catch {}
   }
 
-  // Clear the bottom hint line (title / cut intro / etc.).
   function clearHint() {
     try {
       const h = el('#hint');
-      if (h) { h.textContent = ''; h.classList.remove('flash'); }
+      if (!h) return;
+      h.textContent = '';
+      h.classList.remove('flash');
+      // gameText may keep a bound key on a child span
+      h.querySelectorAll('[data-i18n]').forEach(n => { n.textContent = ''; });
     } catch {}
   }
 
+  // Tracks when a bin round entered play so we can blank the delayed title/cut tips.
+  let binPlayStamp = 0, binPlayRound = -1;
+
   function intro(g) {
     const G = g.G;
-    if (cfg.intro === 'normal' || G.paused) return;
+    installCutKnownHook();
+    markCutKnown();
 
-    // Always silence cut tutorials when the player chose Skip or a custom intro.
-    markCutKnown(g);
-
-    // ---- Bin world: no block fly-in styles, but skip title + cut tips ----
+    // ---- Bin world ----
     if (g.rescue && G.rescue) {
       const R = G.rescue;
-      R.titled = true; // prevents rescue.title on first visit of a round
-      // Dismiss any cut-intro / title text the game just posted.
-      if (R.phase === 'play' || G.mode === 'play') clearHint();
+      // Set before toPlay() so the title branch is skipped entirely.
+      if (cfg.intro !== 'normal') R.titled = true;
+
+      if (R.phase === 'play') {
+        if (R.T !== binPlayRound) {
+          binPlayRound = R.T;
+          binPlayStamp = performance.now();
+        }
+        // Title shows immediately; cut tip is scheduled ~2.7s later — blank both.
+        if (cfg.intro !== 'normal' && performance.now() - binPlayStamp < 7000) clearHint();
+      } else {
+        binPlayRound = -1;
+      }
       return;
     }
 
     // ---- Main world: skip or custom arrival ----
+    if (cfg.intro === 'normal' || G.paused) return;
     if (G.mode !== 'intro' && G.mode !== 'lift') return;
     fastForward(g);
     if (G.mode !== 'play' || cfg.intro === 'skip') return;
@@ -693,7 +726,6 @@
       p.state = 'tween';
       p.wp.copy(a.from);
       p.sc = s0;
-      // a negative start time staggers the blocks one after another
       p.tw = { from: a.from, to, s0, s1: G.rackScale, t: -i * 0.15, dur: a.dur, carryY: 0, arc: a.arc, lift: 0,
         done: () => { p.state = 'rack'; g.setMood(p, 'cheer', 0.8); } };
     });
@@ -827,14 +859,11 @@
   $('#intro').value = cfg.intro;
   $('#intro').onchange = e => {
     cfg.intro = e.target.value; saveCfg();
-    if (cfg.intro !== 'normal') {
-      markCutKnown(api());
-      log(cfg.intro === 'skip'
-        ? 'Intros + cut tutorials skipped (main & bin).'
-        : 'Intro style set. Cut tutorials skipped. Reset Board to preview on main levels.');
-    } else {
-      log('Normal intro.');
-    }
+    markCutKnown();
+    installCutKnownHook();
+    if (cfg.intro === 'skip') log('Skip: no intros, no cut tutorials (main + bin).');
+    else if (cfg.intro === 'normal') log('Normal intro. Cut tutorials still suppressed by the mod.');
+    else log('Custom intro on main levels. Bin title/cut tips skipped. Reset Board to preview.');
   };
   panel.classList.toggle('min', cfg.min);
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
@@ -881,7 +910,8 @@
     waitFor(() => api() && !el('#startBtn').disabled, 30000)
       .then(() => {
         $('#lv').value = current();
-        if (cfg.intro !== 'normal') markCutKnown(api());
+        markCutKnown();
+        installCutKnownHook();
         log('Game connected.');
         const hash = shared;
         shared = '';
