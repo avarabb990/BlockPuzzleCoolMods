@@ -69,7 +69,7 @@
   const panel = document.createElement('div');
   panel.id = 'mm';
   panel.innerHTML = `
-    <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span><button data-a="min" title="Hide/show">–</button></header>
+    <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span></header>
     <main>
       <h4>Level</h4>
       <div class="row"><input id="lv" type="number" min="1" max="${MAX}" value="1"><button data-a="load">Load Level</button></div>
@@ -958,24 +958,6 @@
   /* ---------- 8. UI ---------- */
   const current = () => api()?.G.level || 1;
   const actions = {
-    min() {
-      // Collapse only via inline style; always recoverable by clicking header or +
-      cfg.min = !cfg.min;
-      const main = panel.querySelector('main');
-      if (main) {
-        if (cfg.min) {
-          main.style.setProperty('display', 'none', 'important');
-        } else {
-          main.style.setProperty('display', 'block', 'important');
-          main.style.setProperty('padding', '0 12px 12px', 'important');
-          main.style.setProperty('max-height', '70vh', 'important');
-          main.style.setProperty('overflow', 'auto', 'important');
-        }
-      }
-      const b = panel.querySelector('[data-a=min]');
-      if (b) b.textContent = cfg.min ? '+' : '–';
-      // Don't persist minimized — always reopen expanded next paste.
-    },
     load() { loadLevel(+$('#lv').value); },
     prev() { loadLevel(current() - 1); },
     next() { loadLevel(current() + 1); },
@@ -1025,20 +1007,12 @@
     else if (cfg.intro === 'normal') log('Normal intro. Cut tutorials still suppressed by the mod.');
     else log('Custom intro on main levels. Bin title/cut tips skipped. Reset Board to preview.');
   };
-  // Always open expanded — ignore any saved minimized state.
+  // Minimize removed — panel is always fully open.
   cfg.min = false;
-  try {
-    const raw = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
-    raw.min = false;
-    localStorage.setItem(CFG_KEY, JSON.stringify(raw));
-  } catch {}
   panel.classList.remove('min');
+  panel.style.cssText = 'position:fixed;top:60px;right:12px;width:290px;z-index:2147483646;display:block;background:#15171ef5;color:#e8eaf2;border:2px solid #3DDC78;border-radius:12px;font:13px system-ui,sans-serif;box-shadow:0 12px 40px #000a';
   const mainEl = panel.querySelector('main');
-  if (mainEl) mainEl.style.cssText = 'display:block!important;padding:0 12px 12px;max-height:calc(100vh - 130px);overflow:auto';
-  const minBtn = panel.querySelector('[data-a=min]');
-  if (minBtn) minBtn.textContent = '–';
-  panel.style.display = 'block';
-  panel.style.zIndex = '2147483646';
+  if (mainEl) mainEl.style.cssText = 'display:block!important;padding:0 12px 12px;max-height:70vh;overflow:auto';
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
   $('#inf').onchange = e => {
     cfg.infinite = e.target.checked; saveCfg();
@@ -1056,11 +1030,6 @@
 
   const header = $('header');
   header.addEventListener('pointerdown', e => {
-    // Clicking the header while minimized expands it (no need to hit the tiny +).
-    if (cfg.min && !e.target.closest('button')) {
-      actions.min();
-      return;
-    }
     if (e.target.closest('button')) return;
     const box = panel.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
     header.setPointerCapture(e.pointerId);
