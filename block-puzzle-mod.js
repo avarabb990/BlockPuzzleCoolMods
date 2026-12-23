@@ -1,21 +1,18 @@
 (() => {
   'use strict';
   if (window.__bpMod) return window.__bpMod.show();
-  // Must run on the top page, not the game iframe. Chrome's console context
-  // dropdown (top of the Console panel) must say "top", not "utopia.html".
-  if (window !== window.top) {
-    console.warn(
-      '[Puzzle Mod] Wrong console context.\n' +
-      '1) At the top of Console, open the context dropdown (it may say "utopia.html").\n' +
-      '2) Choose "top".\n' +
-      '3) Paste this script again and press Enter.\n' +
-      'If there is no "top" entry, open utopia.html in its own tab first:\n' +
-      'https://aaffffffffff123-lang.github.io/block-puzzle/utopia.html'
-    );
-    return;
-  }
 
-  const URL_ = location.href;
+  // Utopia opened from the paper corner lives in an iframe (?via=corner).
+  // In that case install in-place on this frame instead of requiring "top".
+  const IN_PLACE = window !== window.top;
+
+  // Prefer a clean utopia URL (drop via=corner) when we need to reload.
+  const rawUrl = location.href;
+  const URL_ = rawUrl
+    .replace(/([?&])via=corner(&)?/, (_, a, b) => (b ? a : ''))
+    .replace(/\?$/, '')
+    .replace(/&&/g, '&')
+    .replace(/\?&/, '?');
   const IS_UTOPIA = /utopia\.html/i.test(location.pathname + location.href);
   const PREFIX = IS_UTOPIA ? 'bp.utopia.' : 'bp.';
   const LEVEL_KEY = PREFIX + 'level';
@@ -28,17 +25,11 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const isUtopia = () => IS_UTOPIA || !!(api()?.revolt);
 
-  /* ---------- 1. stop the original page, move the game into an iframe ---------- */
-  try { window.__bp?.manual(true); window.__bp?.SND.suspend(); } catch {}
-  // document.open() also removes the old game's document/window listeners
-  document.open();
-  document.write('<!doctype html><html><head><meta charset="utf-8"><title>Block Puzzle + Mod</title></head><body></body></html>');
-  document.close();
-  const css = document.createElement('style');
-  css.textContent = `
-    html,body{margin:0;height:100%;overflow:hidden;background:#111}
-    #game{position:fixed;inset:0;width:100%;height:100%;border:0}
-    #mm{position:fixed;top:70px;right:12px;width:264px;z-index:99;background:#15171eee;color:#e8eaf2;border:1px solid #333a4a;
+  /* ---------- 1. shell: iframe (standalone) or in-place (embedded utopia) ---------- */
+  let frame = null;
+
+  const panelCss = `
+    #mm{position:fixed;top:70px;right:12px;width:264px;z-index:2147483646;background:#15171eee;color:#e8eaf2;border:1px solid #333a4a;
       border-radius:12px;font:13px system-ui,sans-serif;box-shadow:0 10px 30px #0008;user-select:none}
     #mm header{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;cursor:move;font-weight:700;touch-action:none}
     #mm main{padding:0 10px 10px;max-height:calc(100vh - 130px);overflow:auto}
@@ -55,11 +46,24 @@
     #mm label{display:flex;gap:6px;margin-top:6px;cursor:pointer}
     #mm #log{margin-top:10px;height:92px;overflow:auto;background:#0b0c11;border-radius:7px;padding:6px;font:11px ui-monospace,monospace;color:#8fe3a4;user-select:text}
   `;
-  document.head.append(css);
 
-  const frame = document.createElement('iframe');
-  frame.id = 'game';
-  frame.allow = 'autoplay';
+  if (!IN_PLACE) {
+    try { window.__bp?.manual(true); window.__bp?.SND.suspend(); } catch {}
+    document.open();
+    document.write('<!doctype html><html><head><meta charset="utf-8"><title>Block Puzzle + Mod</title></head><body></body></html>');
+    document.close();
+    const css = document.createElement('style');
+    css.textContent = `html,body{margin:0;height:100%;overflow:hidden;background:#111}#game{position:fixed;inset:0;width:100%;height:100%;border:0}` + panelCss;
+    document.head.append(css);
+    frame = document.createElement('iframe');
+    frame.id = 'game';
+    frame.allow = 'autoplay';
+  } else {
+    // Keep the live Utopia frame; only overlay the panel.
+    const css = document.createElement('style');
+    css.textContent = panelCss;
+    document.head.append(css);
+  }
 
   const panel = document.createElement('div');
   panel.id = 'mm';
@@ -111,20 +115,25 @@
     <div class="row"><button data-b="play">▶ Play</button><button data-b="clear">Clear</button>
       <button data-b="link">🔗 Copy link</button><button data-b="export">Copy code</button><button data-b="import">Load code</button></div>
     <div id="msg"></div></div>`;
-  css.textContent += `
-    #builder{position:fixed;inset:0;display:none;place-items:center;background:#0009;z-index:100;color:#e8eaf2;font:13px system-ui,sans-serif;user-select:none}
-    #builder .box{background:#15171e;border:1px solid #333a4a;border-radius:12px;padding:14px;max-height:92vh;overflow:auto;width:340px}
-    #builder .row{display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap}
-    #builder button,#builder select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:5px 9px;font:inherit;cursor:pointer}
-    #builder p{margin:12px 0 6px;color:#8d96ad}
-    #builder .grid{display:grid;gap:2px;touch-action:none}
-    #builder #bgrid{max-width:230px;margin:0 auto}
-    #builder .cell{aspect-ratio:1;background:#2a2f40;border-radius:3px;cursor:crosshair}
-    #builder .sw{width:22px;height:22px;padding:0;background:#2a2f40}
-    #builder .sw.on{outline:2px solid #fff}
-    #builder #msg{margin-top:8px;color:#ffb4a8;min-height:16px}
-  `;
-  document.body.append(frame, panel, modal);
+  {
+    const builderCss = document.createElement('style');
+    builderCss.textContent = `
+      #builder{position:fixed;inset:0;display:none;place-items:center;background:#0009;z-index:2147483647;color:#e8eaf2;font:13px system-ui,sans-serif;user-select:none}
+      #builder .box{background:#15171e;border:1px solid #333a4a;border-radius:12px;padding:14px;max-height:92vh;overflow:auto;width:340px}
+      #builder .row{display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap}
+      #builder button,#builder select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:5px 9px;font:inherit;cursor:pointer}
+      #builder p{margin:12px 0 6px;color:#8d96ad}
+      #builder .grid{display:grid;gap:2px;touch-action:none}
+      #builder #bgrid{max-width:230px;margin:0 auto}
+      #builder .cell{aspect-ratio:1;background:#2a2f40;border-radius:3px;cursor:crosshair}
+      #builder .sw{width:22px;height:22px;padding:0;background:#2a2f40}
+      #builder .sw.on{outline:2px solid #fff}
+      #builder #msg{margin-top:8px;color:#ffb4a8;min-height:16px}
+    `;
+    document.head.append(builderCss);
+  }
+  if (frame) document.body.append(frame, panel, modal);
+  else document.body.append(panel, modal);
   const $ = s => panel.querySelector(s) || modal.querySelector(s);
 
   const log = msg => {
@@ -136,8 +145,9 @@
   };
 
   /* ---------- 2. access to the game ---------- */
-  const win = () => frame.contentWindow;
-  const doc = () => frame.contentDocument;
+  // In-place (embedded Utopia): the game is this window. Standalone: the iframe.
+  const win = () => (frame ? frame.contentWindow : window);
+  const doc = () => (frame ? frame.contentDocument : document);
   const api = () => { try { return win().__bp || null; } catch { return null; } };
   const el = sel => doc().querySelector(sel);
 
@@ -152,6 +162,15 @@
   }
 
   function reload() {
+    if (IN_PLACE) {
+      // Full navigation keeps the mod only if the user pastes again — use location
+      // reload of this frame; parent paper shell stays.
+      return new Promise(resolve => {
+        const done = () => { window.removeEventListener('load', done); resolve(); };
+        window.addEventListener('load', done);
+        location.reload();
+      }).then(() => waitFor(gameReady, 45000));
+    }
     return new Promise(resolve => {
       frame.addEventListener('load', resolve, { once: true });
       win().location.reload();
@@ -373,10 +392,25 @@
       await exitCustom();
       L = Math.max(1, Math.min(MAX, L | 0));
       const g = await waitFor(api);
-      const frontier = Math.max(g.G.frontier, L, unlockTo); // never lose unlocked levels
+      const frontier = Math.max(g.G.frontier || 1, L, unlockTo); // never lose unlocked levels
       await writeFrontier(frontier);
-      await reload();
-      if (L < frontier) pickLevel(L); else el('#startBtn').click();
+      g.G.frontier = Math.max(g.G.frontier || 1, frontier);
+      if (IN_PLACE && typeof g.setupLevel === 'function') {
+        // Stay in the paper-door frame; rebuild the board without a full reload
+        // (a reload would wipe this console-injected mod).
+        try {
+          if (g.G.mode === 'title') el('#startBtn')?.click();
+          await sleep(80);
+          g.setupLevel(L);
+          if (typeof g.startIntro === 'function') g.startIntro('keepcam');
+          else if (g.G.mode === 'title') el('#startBtn')?.click();
+        } catch (e) {
+          log('In-place level switch failed: ' + e.message);
+        }
+      } else {
+        await reload();
+        if (L < frontier) pickLevel(L); else el('#startBtn').click();
+      }
       $('#lv').value = L;
       log(`Level ${L} loaded (unlocked up to ${frontier}).`);
     } catch (e) { log('Load failed: ' + e.message); }
@@ -994,13 +1028,13 @@
     if (e.target.closest('button')) return;
     const box = panel.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
     header.setPointerCapture(e.pointerId);
-    frame.style.pointerEvents = 'none';
+    if (frame) frame.style.pointerEvents = 'none';
     header.onpointermove = m => {
       panel.style.left = Math.max(0, Math.min(innerWidth - box.width, m.clientX - dx)) + 'px';
       panel.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - dy)) + 'px';
       panel.style.right = 'auto';
     };
-    header.onlostpointercapture = () => { header.onpointermove = null; frame.style.pointerEvents = ''; };
+    header.onlostpointercapture = () => { header.onpointermove = null; if (frame) frame.style.pointerEvents = ''; };
   });
 
   // A level in the address bar loads once on start, and again if the link changes.
@@ -1022,20 +1056,30 @@
     return true;
   }
 
-  frame.addEventListener('load', () => {
+  function onGameReady() {
     custom = null;
-    waitFor(gameReady, 45000)
+    return waitFor(gameReady, 45000)
       .then(() => {
         $('#lv').value = current();
         markCutKnown();
         installCutKnownHook();
-        log(isUtopia() ? 'Utopia connected.' : 'Game connected.');
+        log(
+          (isUtopia() ? 'Utopia connected' : 'Game connected') +
+          (IN_PLACE ? ' (in-place / paper door).' : '.')
+        );
         const hash = shared;
         shared = '';
         openShared(hash);
       })
-      .catch(e => log('Connect failed: ' + e.message + ' — reload utopia.html and paste on top context.'));
-  });
-  frame.src = URL_;
+      .catch(e => log('Connect failed: ' + e.message));
+  }
+
+  if (frame) {
+    frame.addEventListener('load', onGameReady);
+    frame.src = URL_;
+  } else {
+    // Already inside the live Utopia frame.
+    onGameReady();
+  }
   requestAnimationFrame(upkeep);
 })();
