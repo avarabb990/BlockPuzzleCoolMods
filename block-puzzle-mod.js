@@ -1,6 +1,12 @@
 (() => {
   'use strict';
-  if (window.__bpMod) return window.__bpMod.show();
+  // Always tear down any previous install — old minimized / broken panels must not linger.
+  try {
+    document.getElementById('mm')?.remove();
+    document.getElementById('bpmod-host')?.remove();
+    document.getElementById('builder')?.remove();
+    window.__bpMod = null;
+  } catch {}
 
   // Utopia opened from the paper corner lives in an iframe (?via=corner).
   // In that case install in-place on this frame instead of requiring "top".
@@ -28,24 +34,36 @@
   /* ---------- 1. shell: iframe (standalone) or in-place (embedded utopia) ---------- */
   let frame = null;
 
+  // Panel CSS lives inside a Shadow DOM so Utopia's styles cannot collapse / recolor it.
   const panelCss = `
-    #mm{position:fixed!important;top:60px!important;right:12px!important;left:auto!important;width:290px!important;z-index:2147483646!important;
-      background:#15171ef5!important;color:#e8eaf2!important;border:2px solid #3DDC78!important;
-      border-radius:12px!important;font:13px system-ui,sans-serif!important;box-shadow:0 12px 40px #000a!important;user-select:none!important;
-      display:block!important;max-height:none!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important}
-    #mm header{display:flex!important;justify-content:space-between;align-items:center;padding:10px 12px;cursor:move;font-weight:700;touch-action:none}
-    #mm main{display:block!important;padding:0 12px 12px!important;max-height:70vh!important;overflow:auto!important;visibility:visible!important;opacity:1!important}
-    #mm .row{display:flex;gap:6px;margin-top:6px;align-items:center}
-    #mm button,#mm input[type=number],#mm select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:6px 8px;font:inherit;min-width:0}
-    #mm button{cursor:pointer;flex:1}
-    #mm button:hover{background:#303750}
-    #mm header button{flex:none;padding:4px 10px;font-size:16px;line-height:1}
-    #mm input[type=number]{flex:1;width:60px}
-    #mm select{flex:1}
-    #mm input[type=color]{width:42px;height:30px;padding:0;border:0;background:none}
-    #mm h4{margin:12px 0 0;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8d96ad}
-    #mm label{display:flex;gap:6px;margin-top:6px;cursor:pointer}
-    #mm #log{margin-top:10px;height:92px;overflow:auto;background:#0b0c11;border-radius:7px;padding:6px;font:11px ui-monospace,monospace;color:#8fe3a4;user-select:text}
+    :host, * { box-sizing: border-box; }
+    .root {
+      width: 290px; background: #15171ef5; color: #e8eaf2; border: 2px solid #3DDC78;
+      border-radius: 12px; font: 13px system-ui, sans-serif; box-shadow: 0 12px 40px #000a;
+      user-select: none; display: block !important;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 12px; cursor: move; font-weight: 700; touch-action: none;
+      background: #101610; border-radius: 10px 10px 0 0;
+    }
+    main { display: block !important; padding: 0 12px 12px; max-height: 70vh; overflow: auto; }
+    .row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+    button, input[type=number], select {
+      background: #242938; color: inherit; border: 1px solid #3a4155;
+      border-radius: 7px; padding: 6px 8px; font: inherit; min-width: 0;
+    }
+    button { cursor: pointer; flex: 1; }
+    button:hover { background: #303750; }
+    input[type=number] { flex: 1; width: 60px; }
+    select { flex: 1; }
+    input[type=color] { width: 42px; height: 30px; padding: 0; border: 0; background: none; }
+    h4 { margin: 12px 0 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8d96ad; }
+    label { display: flex; gap: 6px; margin-top: 6px; cursor: pointer; align-items: center; }
+    #log {
+      margin-top: 10px; height: 92px; overflow: auto; background: #0b0c11;
+      border-radius: 7px; padding: 6px; font: 11px ui-monospace, monospace; color: #8fe3a4; user-select: text;
+    }
   `;
 
   if (!IN_PLACE) {
@@ -54,20 +72,22 @@
     document.write('<!doctype html><html><head><meta charset="utf-8"><title>Block Puzzle + Mod</title></head><body></body></html>');
     document.close();
     const css = document.createElement('style');
-    css.textContent = `html,body{margin:0;height:100%;overflow:hidden;background:#111}#game{position:fixed;inset:0;width:100%;height:100%;border:0}` + panelCss;
+    css.textContent = `html,body{margin:0;height:100%;overflow:hidden;background:#111}#game{position:fixed;inset:0;width:100%;height:100%;border:0}`;
     document.head.append(css);
     frame = document.createElement('iframe');
     frame.id = 'game';
     frame.allow = 'autoplay';
-  } else {
-    // Keep the live Utopia frame; only overlay the panel.
-    const css = document.createElement('style');
-    css.textContent = panelCss;
-    document.head.append(css);
   }
 
+  // Host sits in the page; all UI is inside the shadow tree (immune to game CSS).
+  const host = document.createElement('div');
+  host.id = 'bpmod-host';
+  host.style.cssText = 'position:fixed;top:60px;right:12px;z-index:2147483646;display:block;pointer-events:auto;';
+  const shadow = host.attachShadow({ mode: 'open' });
+  const styleEl = document.createElement('style');
+  styleEl.textContent = panelCss;
   const panel = document.createElement('div');
-  panel.id = 'mm';
+  panel.className = 'root';
   panel.innerHTML = `
     <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span></header>
     <main>
@@ -104,6 +124,7 @@
       <div class="row"><button data-a="reset">↺ Reset Board</button><button data-a="style">✨ Classic / Current</button></div>
       <div id="log"></div>
     </main>`;
+  shadow.append(styleEl, panel);
   const modal = document.createElement('div');
   modal.id = 'builder';
   modal.innerHTML = `<div class="box">
@@ -133,8 +154,8 @@
     `;
     document.head.append(builderCss);
   }
-  if (frame) document.body.append(frame, panel, modal);
-  else document.body.append(panel, modal);
+  if (frame) document.body.append(frame, host, modal);
+  else document.body.append(host, modal);
   const $ = s => panel.querySelector(s) || modal.querySelector(s);
 
   const log = msg => {
@@ -1007,12 +1028,8 @@
     else if (cfg.intro === 'normal') log('Normal intro. Cut tutorials still suppressed by the mod.');
     else log('Custom intro on main levels. Bin title/cut tips skipped. Reset Board to preview.');
   };
-  // Minimize removed — panel is always fully open.
+  // Panel is always fully open (Shadow DOM — game CSS cannot collapse it).
   cfg.min = false;
-  panel.classList.remove('min');
-  panel.style.cssText = 'position:fixed;top:60px;right:12px;width:290px;z-index:2147483646;display:block;background:#15171ef5;color:#e8eaf2;border:2px solid #3DDC78;border-radius:12px;font:13px system-ui,sans-serif;box-shadow:0 12px 40px #000a';
-  const mainEl = panel.querySelector('main');
-  if (mainEl) mainEl.style.cssText = 'display:block!important;padding:0 12px 12px;max-height:70vh;overflow:auto';
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
   $('#inf').onchange = e => {
     cfg.infinite = e.target.checked; saveCfg();
@@ -1031,13 +1048,13 @@
   const header = $('header');
   header.addEventListener('pointerdown', e => {
     if (e.target.closest('button')) return;
-    const box = panel.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
+    const box = host.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
     header.setPointerCapture(e.pointerId);
     if (frame) frame.style.pointerEvents = 'none';
     header.onpointermove = m => {
-      panel.style.left = Math.max(0, Math.min(innerWidth - box.width, m.clientX - dx)) + 'px';
-      panel.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - dy)) + 'px';
-      panel.style.right = 'auto';
+      host.style.left = Math.max(0, Math.min(innerWidth - box.width, m.clientX - dx)) + 'px';
+      host.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - dy)) + 'px';
+      host.style.right = 'auto';
     };
     header.onlostpointercapture = () => { header.onpointermove = null; if (frame) frame.style.pointerEvents = ''; };
   });
@@ -1051,7 +1068,7 @@
   }
   window.addEventListener('hashchange', () => openShared(location.hash));
 
-  window.__bpMod = { show: () => { panel.style.display = ''; }, loadLevel, solve, stop, cfg };
+  window.__bpMod = { show: () => { host.style.display = 'block'; }, loadLevel, solve, stop, cfg };
   function gameReady() {
     const g = api();
     if (!g || !g.G) return false;
