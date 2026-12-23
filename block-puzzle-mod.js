@@ -1,100 +1,59 @@
 (() => {
   'use strict';
-  // Always tear down any previous install — old minimized / broken panels must not linger.
-  try {
-    document.getElementById('mm')?.remove();
-    document.getElementById('bpmod-host')?.remove();
-    document.getElementById('builder')?.remove();
-    window.__bpMod = null;
-  } catch {}
+  if (window.__bpMod) return window.__bpMod.show();
+  if (window !== window.top) return console.warn('Run this in the "top" console context.');
 
-  // Utopia opened from the paper corner lives in an iframe (?via=corner).
-  // In that case install in-place on this frame instead of requiring "top".
-  const IN_PLACE = window !== window.top;
-
-  // Prefer a clean utopia URL (drop via=corner) when we need to reload.
-  const rawUrl = location.href;
-  const URL_ = rawUrl
-    .replace(/([?&])via=corner(&)?/, (_, a, b) => (b ? a : ''))
-    .replace(/\?$/, '')
-    .replace(/&&/g, '&')
-    .replace(/\?&/, '?');
-  const IS_UTOPIA = /utopia\.html/i.test(location.pathname + location.href);
-  const PREFIX = IS_UTOPIA ? 'bp.utopia.' : 'bp.';
-  const LEVEL_KEY = PREFIX + 'level';
-  const CLEAR_KEY = PREFIX + 'clear';
-  const CLEAR_DB = IS_UTOPIA ? 'bp.utopia.clears' : 'bp.clears';
+  const URL_ = location.href;
   const MAX = 30, PID = 9001, CFG_KEY = 'bpmod.cfg';
   const cfg = { skin: 'default', custom: '#ff3df2', auto: false, infinite: true, min: false, intro: 'normal' };
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY))); } catch {}
   const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {} };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const isUtopia = () => IS_UTOPIA || !!(api()?.revolt);
 
-  /* ---------- 1. shell: iframe (standalone) or in-place (embedded utopia) ---------- */
-  let frame = null;
-
-  // Panel CSS lives inside a Shadow DOM so Utopia's styles cannot collapse / recolor it.
-  const panelCss = `
-    :host, * { box-sizing: border-box; }
-    .root {
-      width: 290px; background: #15171ef5; color: #e8eaf2; border: 2px solid #3DDC78;
-      border-radius: 12px; font: 13px system-ui, sans-serif; box-shadow: 0 12px 40px #000a;
-      user-select: none; display: block !important;
-    }
-    header {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 10px 12px; cursor: move; font-weight: 700; touch-action: none;
-      background: #101610; border-radius: 10px 10px 0 0;
-    }
-    main { display: block !important; padding: 0 12px 12px; max-height: 70vh; overflow: auto; }
-    .row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
-    button, input[type=number], select {
-      background: #242938; color: inherit; border: 1px solid #3a4155;
-      border-radius: 7px; padding: 6px 8px; font: inherit; min-width: 0;
-    }
-    button { cursor: pointer; flex: 1; }
-    button:hover { background: #303750; }
-    input[type=number] { flex: 1; width: 60px; }
-    select { flex: 1; }
-    input[type=color] { width: 42px; height: 30px; padding: 0; border: 0; background: none; }
-    h4 { margin: 12px 0 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8d96ad; }
-    label { display: flex; gap: 6px; margin-top: 6px; cursor: pointer; align-items: center; }
-    #log {
-      margin-top: 10px; height: 92px; overflow: auto; background: #0b0c11;
-      border-radius: 7px; padding: 6px; font: 11px ui-monospace, monospace; color: #8fe3a4; user-select: text;
-    }
+  /* ---------- 1. stop the original page, move the game into an iframe ---------- */
+  try { window.__bp?.manual(true); window.__bp?.SND.suspend(); } catch {}
+  // document.open() also removes the old game's document/window listeners
+  document.open();
+  document.write('<!doctype html><html><head><meta charset="utf-8"><title>Block Puzzle + Mod</title></head><body></body></html>');
+  document.close();
+  const css = document.createElement('style');
+  css.textContent = `
+    html,body{margin:0;height:100%;overflow:hidden;background:#111}
+    #game{position:fixed;inset:0;width:100%;height:100%;border:0}
+    #mm{position:fixed;top:70px;right:12px;width:264px;z-index:99;background:#15171eee;color:#e8eaf2;border:1px solid #333a4a;
+      border-radius:12px;font:13px system-ui,sans-serif;box-shadow:0 10px 30px #0008;user-select:none}
+    #mm header{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;cursor:move;font-weight:700;touch-action:none}
+    #mm main{padding:0 10px 10px;max-height:calc(100vh - 130px);overflow:auto}
+    #mm.min main{display:none}
+    #mm .row{display:flex;gap:6px;margin-top:6px;align-items:center}
+    #mm button,#mm input[type=number],#mm select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:6px 8px;font:inherit;min-width:0}
+    #mm button{cursor:pointer;flex:1}
+    #mm button:hover{background:#303750}
+    #mm header button{flex:none;padding:0 8px}
+    #mm input[type=number]{flex:1;width:60px}
+    #mm select{flex:1}
+    #mm input[type=color]{width:42px;height:30px;padding:0;border:0;background:none}
+    #mm h4{margin:12px 0 0;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#8d96ad}
+    #mm label{display:flex;gap:6px;margin-top:6px;cursor:pointer}
+    #mm #log{margin-top:10px;height:92px;overflow:auto;background:#0b0c11;border-radius:7px;padding:6px;font:11px ui-monospace,monospace;color:#8fe3a4;user-select:text}
   `;
+  document.head.append(css);
 
-  if (!IN_PLACE) {
-    try { window.__bp?.manual(true); window.__bp?.SND.suspend(); } catch {}
-    document.open();
-    document.write('<!doctype html><html><head><meta charset="utf-8"><title>Block Puzzle + Mod</title></head><body></body></html>');
-    document.close();
-    const css = document.createElement('style');
-    css.textContent = `html,body{margin:0;height:100%;overflow:hidden;background:#111}#game{position:fixed;inset:0;width:100%;height:100%;border:0}`;
-    document.head.append(css);
-    frame = document.createElement('iframe');
-    frame.id = 'game';
-    frame.allow = 'autoplay';
-  }
+  const frame = document.createElement('iframe');
+  frame.id = 'game';
+  frame.allow = 'autoplay';
 
-  // Host sits in the page; all UI is inside the shadow tree (immune to game CSS).
-  const host = document.createElement('div');
-  host.id = 'bpmod-host';
-  host.style.cssText = 'position:fixed;top:60px;right:12px;z-index:2147483646;display:block;pointer-events:auto;';
-  const shadow = host.attachShadow({ mode: 'open' });
-  const styleEl = document.createElement('style');
-  styleEl.textContent = panelCss;
   const panel = document.createElement('div');
-  panel.className = 'root';
+  panel.id = 'mm';
   panel.innerHTML = `
-    <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span></header>
+    <header><span>🧩 Puzzle Mod</span><button data-a="min">–</button></header>
     <main>
       <h4>Level</h4>
       <div class="row"><input id="lv" type="number" min="1" max="${MAX}" value="1"><button data-a="load">Load Level</button></div>
       <div class="row"><button data-a="prev">◀ Prev</button><button data-a="next">Next ▶</button></div>
       <div class="row"><button data-a="unlock">🔓 Unlock All ${MAX} Levels</button></div>
+      <h4>Bin World (level 20+)</h4>
+      <div class="row"><button data-a="enterBin">🗑 Enter</button><button data-a="leaveBin">⬆ Leave</button></div>
       <h4>Level Builder</h4>
       <div class="row"><button data-a="builder">🛠 Open Builder</button><button data-a="leave">↩ Exit Custom</button></div>
       <h4>Save</h4>
@@ -124,7 +83,6 @@
       <div class="row"><button data-a="reset">↺ Reset Board</button><button data-a="style">✨ Classic / Current</button></div>
       <div id="log"></div>
     </main>`;
-  shadow.append(styleEl, panel);
   const modal = document.createElement('div');
   modal.id = 'builder';
   modal.innerHTML = `<div class="box">
@@ -137,25 +95,20 @@
     <div class="row"><button data-b="play">▶ Play</button><button data-b="clear">Clear</button>
       <button data-b="link">🔗 Copy link</button><button data-b="export">Copy code</button><button data-b="import">Load code</button></div>
     <div id="msg"></div></div>`;
-  {
-    const builderCss = document.createElement('style');
-    builderCss.textContent = `
-      #builder{position:fixed;inset:0;display:none;place-items:center;background:#0009;z-index:2147483647;color:#e8eaf2;font:13px system-ui,sans-serif;user-select:none}
-      #builder .box{background:#15171e;border:1px solid #333a4a;border-radius:12px;padding:14px;max-height:92vh;overflow:auto;width:340px}
-      #builder .row{display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap}
-      #builder button,#builder select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:5px 9px;font:inherit;cursor:pointer}
-      #builder p{margin:12px 0 6px;color:#8d96ad}
-      #builder .grid{display:grid;gap:2px;touch-action:none}
-      #builder #bgrid{max-width:230px;margin:0 auto}
-      #builder .cell{aspect-ratio:1;background:#2a2f40;border-radius:3px;cursor:crosshair}
-      #builder .sw{width:22px;height:22px;padding:0;background:#2a2f40}
-      #builder .sw.on{outline:2px solid #fff}
-      #builder #msg{margin-top:8px;color:#ffb4a8;min-height:16px}
-    `;
-    document.head.append(builderCss);
-  }
-  if (frame) document.body.append(frame, host, modal);
-  else document.body.append(host, modal);
+  css.textContent += `
+    #builder{position:fixed;inset:0;display:none;place-items:center;background:#0009;z-index:100;color:#e8eaf2;font:13px system-ui,sans-serif;user-select:none}
+    #builder .box{background:#15171e;border:1px solid #333a4a;border-radius:12px;padding:14px;max-height:92vh;overflow:auto;width:340px}
+    #builder .row{display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap}
+    #builder button,#builder select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:5px 9px;font:inherit;cursor:pointer}
+    #builder p{margin:12px 0 6px;color:#8d96ad}
+    #builder .grid{display:grid;gap:2px;touch-action:none}
+    #builder #bgrid{max-width:230px;margin:0 auto}
+    #builder .cell{aspect-ratio:1;background:#2a2f40;border-radius:3px;cursor:crosshair}
+    #builder .sw{width:22px;height:22px;padding:0;background:#2a2f40}
+    #builder .sw.on{outline:2px solid #fff}
+    #builder #msg{margin-top:8px;color:#ffb4a8;min-height:16px}
+  `;
+  document.body.append(frame, panel, modal);
   const $ = s => panel.querySelector(s) || modal.querySelector(s);
 
   const log = msg => {
@@ -167,9 +120,8 @@
   };
 
   /* ---------- 2. access to the game ---------- */
-  // In-place (embedded Utopia): the game is this window. Standalone: the iframe.
-  const win = () => (frame ? frame.contentWindow : window);
-  const doc = () => (frame ? frame.contentDocument : document);
+  const win = () => frame.contentWindow;
+  const doc = () => frame.contentDocument;
   const api = () => { try { return win().__bp || null; } catch { return null; } };
   const el = sel => doc().querySelector(sel);
 
@@ -184,19 +136,10 @@
   }
 
   function reload() {
-    if (IN_PLACE) {
-      // Full navigation keeps the mod only if the user pastes again — use location
-      // reload of this frame; parent paper shell stays.
-      return new Promise(resolve => {
-        const done = () => { window.removeEventListener('load', done); resolve(); };
-        window.addEventListener('load', done);
-        location.reload();
-      }).then(() => waitFor(gameReady, 45000));
-    }
     return new Promise(resolve => {
       frame.addEventListener('load', resolve, { once: true });
       win().location.reload();
-    }).then(() => waitFor(gameReady, 45000));
+    }).then(() => waitFor(() => api() && !el('#startBtn').disabled, 30000));
   }
 
   /* ---------- 3. levels ---------- */
@@ -204,13 +147,13 @@
   // (localStorage bp.clear + IndexedDB bp.clears), so all of them must agree.
   async function writeFrontier(L) {
     const S = win().localStorage;
-    S.setItem(LEVEL_KEY, String(L));
+    S.setItem('bp.level', String(L));
     try {
-      const r = JSON.parse(S.getItem(CLEAR_KEY));
-      if (r) { r.frontier = L; S.setItem(CLEAR_KEY, JSON.stringify(r)); }
+      const r = JSON.parse(S.getItem('bp.clear'));
+      if (r) { r.frontier = L; S.setItem('bp.clear', JSON.stringify(r)); }
     } catch {}
     await new Promise(resolve => {
-      const open = win().indexedDB.open(CLEAR_DB, 1);
+      const open = win().indexedDB.open('bp.clears', 1);
       open.onupgradeneeded = () => open.result.createObjectStore('progress');
       open.onerror = resolve;
       open.onsuccess = () => {
@@ -232,13 +175,13 @@
   }
 
   /* ---------- 3b. save backup / restore ---------- */
-  const SLOT = IS_UTOPIA ? 'bpmod.utopia.backup' : 'bpmod.backup';
-  const gameKeys = S => Object.keys(S).filter(k => k.startsWith(PREFIX) || (!IS_UTOPIA && k.startsWith('bp.') && !k.startsWith('bp.utopia.')));
+  const SLOT = 'bpmod.backup';
+  const gameKeys = S => Object.keys(S).filter(k => k.startsWith('bp.'));
 
   // Reads (no argument), replaces (object) or deletes (null) the IndexedDB checkpoint.
   function checkpoint(value) {
     return new Promise((resolve, reject) => {
-      const open = win().indexedDB.open(CLEAR_DB, 1);
+      const open = win().indexedDB.open('bp.clears', 1);
       open.onupgradeneeded = () => open.result.createObjectStore('progress');
       open.onerror = () => reject(new Error('could not open the save database'));
       open.onsuccess = () => {
@@ -268,7 +211,7 @@
     a.download = `block-puzzle-save-${data.date.slice(0, 19).replace(/[:T]/g, '-')}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    log(`Backed up level ${data.local[LEVEL_KEY] || 1} (file downloaded${slot ? ' + quick slot' : ''}).`);
+    log(`Backed up level ${data.local['bp.level'] || 1} (file downloaded${slot ? ' + quick slot' : ''}).`);
   }
 
   async function restore(text) {
@@ -284,10 +227,10 @@
       g.manual(true); // freeze the running game so it can't write over the restored save
       const S = win().localStorage;
       gameKeys(S).forEach(k => S.removeItem(k));
-      for (const [k, v] of Object.entries(data.local)) if (k.startsWith(PREFIX) || k.startsWith('bp.')) S.setItem(k, v);
+      for (const [k, v] of Object.entries(data.local)) if (k.startsWith('bp.')) S.setItem(k, v);
       await checkpoint(data.checkpoint ?? null);
       await reload();
-      log(`Save restored (level ${data.local[LEVEL_KEY] || data.local['bp.level'] || 1}).`);
+      log(`Save restored (level ${data.local['bp.level'] || 1}).`);
     } catch (e) {
       api()?.manual(false);
       log('Restore failed: ' + e.message);
@@ -414,25 +357,10 @@
       await exitCustom();
       L = Math.max(1, Math.min(MAX, L | 0));
       const g = await waitFor(api);
-      const frontier = Math.max(g.G.frontier || 1, L, unlockTo); // never lose unlocked levels
+      const frontier = Math.max(g.G.frontier, L, unlockTo); // never lose unlocked levels
       await writeFrontier(frontier);
-      g.G.frontier = Math.max(g.G.frontier || 1, frontier);
-      if (IN_PLACE && typeof g.setupLevel === 'function') {
-        // Stay in the paper-door frame; rebuild the board without a full reload
-        // (a reload would wipe this console-injected mod).
-        try {
-          if (g.G.mode === 'title') el('#startBtn')?.click();
-          await sleep(80);
-          g.setupLevel(L);
-          if (typeof g.startIntro === 'function') g.startIntro('keepcam');
-          else if (g.G.mode === 'title') el('#startBtn')?.click();
-        } catch (e) {
-          log('In-place level switch failed: ' + e.message);
-        }
-      } else {
-        await reload();
-        if (L < frontier) pickLevel(L); else el('#startBtn').click();
-      }
+      await reload();
+      if (L < frontier) pickLevel(L); else el('#startBtn').click();
       $('#lv').value = L;
       log(`Level ${L} loaded (unlocked up to ${frontier}).`);
     } catch (e) { log('Load failed: ' + e.message); }
@@ -537,73 +465,18 @@
     pointer('pointerup', b);
     await sleep(60);
     if (G.cut && G.cut.mode === 'aim' && G.cut.p === p) g.startCutFx(p, { ...seam, dir: 1 }); // fallback
-    // Skip the long scissors/tear cinematic when intros are skipped.
-    if (cfg.intro !== 'normal') skipCutAnim(g);
   }
 
-  const idle = G => {
-    try {
-      const R = api()?.revolt?.R;
-      if (R?.action || R?.pending && R?.tool && false) { /* pending is ok while planning */ }
-      if (R?.action) return false;
-    } catch {}
-    return !G.hold && !G.dropping && !G.lift && !G.restartSweep && !G.restartQueued && !(G.cut?.mode === 'anim')
-      && G.mode !== 'rebuild' && G.mode !== 'stack'
-      && !G.pieces.some(p => ['tween', 'drop', 'cutfx', 'run', 'held'].includes(p.state));
-  };
+  const idle = G => !G.hold && !G.dropping && !G.lift && !G.restartSweep && !G.restartQueued && !(G.cut?.mode === 'anim')
+    && !G.pieces.some(p => ['tween', 'drop', 'cutfx', 'run', 'held', 'trudge'].includes(p.state));
 
   function hint(g) { // same solver as the game's Hint button, with the real cut budget
-    // Utopia: hammer-repair planner (place / remove / pry / join)
-    if (isUtopia() && g.revolt?.planHint) {
-      try {
-        const R = g.revolt.R;
-        return g.revolt.planHint(g.G.pieces, R.area, g.G.N, g.G.cutsLeft, R.pending, R.goal, null);
-      } catch {}
-    }
     const G = g.G, real = G.cutsLeft;
-    G.cutsLeft = Math.min(real, G.cutsTotal);
+    if (cfg.infinite) { // infinite scissors inflate the counter, so work out the true budget
+      const live = G.pieces.filter(p => !p.discarded && p.state !== 'gone');
+      G.cutsLeft = Math.max(0, G.cutsTotal - (live.length - new Set(live.map(p => p.block)).size));
+    }
     try { return g.findHint(null); } finally { G.cutsLeft = real; }
-  }
-
-  // Utopia hammer: pry a rim tile or join a pending rail (key is "x,y").
-  async function utopiaRepair(g, key, kind, alive) {
-    const R = g.revolt?.R;
-    if (!R || !key) return;
-    // Turn the hammer on (cut button is rebound to rvTool in Utopia).
-    if (!R.tool) {
-      el('#cutBtn')?.click();
-      await sleep(40);
-    }
-    R.hint = key; // first click on this tile strikes immediately
-    R.aim = key;
-    // Screen position of the board cell
-    let x, y;
-    if (typeof key === 'string' && key.includes(',')) {
-      [x, y] = key.split(',').map(Number);
-    } else {
-      // numeric-ish fallback
-      x = Number(key); y = 0;
-    }
-    const n = g.G.N, cs = g.BOARD.cs, surf = g.BOARD.surf;
-    const s = g.screenOf(vec(g, (x - n / 2 + 0.5) * cs, surf + 0.2, (y - n / 2 + 0.5) * cs));
-    pointer('pointerdown', s);
-    pointer('pointerup', s);
-    await sleep(30);
-    // If still not acting, force the action the way the game would after a confirmed aim
-    if (!R.action && R.choices?.has?.(key)) {
-      try {
-        if (R.pending) {
-          R.action = { kind: 'join', k: key, t: 0, blows: 0 };
-        } else {
-          R.action = { kind: 'pry', k: key, t: 0, blows: 0, hinted: true };
-        }
-      } catch {}
-    }
-    // Fast-forward the hammer swing / rail break
-    withMuted(g, () => {
-      for (let i = 0; i < 60 && alive() && (R.action || g.G.pieces.some(p => p.state === 'tween')); i++) g.advance(0.2);
-    });
-    if (R.tool) el('#cutBtn')?.click(); // put the hammer away
   }
 
   let run = 0;
@@ -612,7 +485,7 @@
   async function solve() {
     if (run) return;
     const me = run = Date.now(), alive = () => run === me;
-    let actions = 0, level = 0, binRound = 0, warned = false, binCleared = 0;
+    let actions = 0, level = 0, warned = false, round = 0, won = 0;
     log('Auto-solve started.');
     try {
       while (alive()) {
@@ -620,72 +493,32 @@
         const g = api();
         if (!g) continue;
         const G = g.G;
-        const R = G.rescue;
-        const inBin = !!(g.rescue && R);
-
-        if (G.paused) {
-          // Confirm the redo dialog if the solver opened it, otherwise ask the player to resume.
-          if (el('#redoDlg')?.classList.contains('open')) { el('#redoYes')?.click(); continue; }
-          if (!warned) log('Game is paused; resume it to continue.');
-          warned = true;
-          continue;
-        }
+        if (G.paused) { if (!warned) log('Game is paused; resume it to continue.'); warned = true; continue; }
         warned = false;
-
         if (G.mode === 'title') { el('#startBtn').click(); continue; }
-
-        // ---- Bin world (rescue) ----
-        // findHint already routes to rescueHint when G.rescue is set.
-        // Play phase uses mode 'play'; win cinematics use mode 'rescue' + phase pour/fly/kiln/lay/fall.
-        if (inBin) {
-          if (R.phase === 'play' && G.mode === 'play') {
-            if (R.T !== binRound) {
-              binRound = R.T;
-              actions = 0;
-              log(`Solving bin round ${binRound}…`);
-            }
-            if (!idle(G)) continue;
-            if (++actions > 100) throw new Error('no progress in bin; press Restart and retry');
-            if (G.cut) { el('#cutBtn').click(); continue; }
-            const h = hint(g);
-            if (h?.kind === 'place') await place(g, h.p, h.pos);
-            else if (h?.kind === 'cut') await cut(g, h.p, h.seam, alive);
-            else if (h?.kind === 'remove') await lift(g, h.p);
-            else if (h?.kind === 'stuck') {
-              log(`Bin round ${binRound}: stuck — restarting.`);
-              el('#restartBtn')?.click();
-              await sleep(400);
-            } else {
-              // Board may already be full with the right count while the win check runs.
-              if (g.isFull && g.isFull()) continue;
-              el('#restartBtn')?.click();
-              await sleep(400);
-            }
-            continue;
-          }
-
-          // Between-round / kiln cinematic: skip when allowed, then wait for the next play phase.
-          if (R.phase && R.phase !== 'play') {
-            if (binRound && R.phase === 'pour' && binCleared !== binRound) {
-              binCleared = binRound;
-              log(`Bin round ${binRound} cleared ✔`);
+        if (G.rescue) { // bin world: fill the tray, no trashing, rounds keep coming
+          const R = G.rescue;
+          if (R.phase === 'play' && R.T !== round) { round = R.T; actions = 0; log(`Solving bin round ${round}…`); }
+          if (R.phase !== 'play') {
+            if (round && won !== round && ['pour', 'rise', 'fly', 'kiln', 'lay', 'beat', 'back'].includes(R.phase)) {
+              won = round;
+              log(`Bin round ${round} solved ✔`);
               if (!cfg.auto) break;
             }
-            const skip = el('#skipKiln');
-            if (skip && !skip.hidden && (R.phase === 'fly' || R.phase === 'kiln')) skip.click();
+            if (cfg.intro === 'skip') g.rescue.skipKiln();
             continue;
           }
-
-          // Entering / exiting / other non-play states: wait.
+          if (G.mode !== 'play' || !idle(G)) continue;
+          if (++actions > 150) throw new Error('no progress; press Reset Board and retry');
+          if (G.cut) { el('#cutBtn').click(); continue; }
+          const h = hint(g);
+          if (h?.kind === 'place') await place(g, h.p, h.pos);
+          else if (h?.kind === 'cut') await cut(g, h.p, h.seam, alive);
+          else if (h?.kind === 'remove') await lift(g, h.p);
+          else el('#restartBtn').click();
           continue;
         }
-
-        // ---- Main world ----
-        if (G.level !== level) {
-          level = G.level;
-          actions = 0;
-          if (G.mode !== 'cleared') log(`Solving level ${level}…`);
-        }
+        if (G.level !== level) { level = G.level; actions = 0; if (G.mode !== 'cleared') log(`Solving level ${level}…`); }
         if (G.mode === 'cleared') {
           if (!G.clearShown) continue;
           log(`Level ${level} cleared ✔`);
@@ -704,18 +537,12 @@
           continue;
         }
         if (g.isFull()) continue;
-        // Utopia: cut button is the hammer — only exit cut-mode on main/bin
-        if (G.cut && !isUtopia()) { el('#cutBtn').click(); continue; }
+        if (G.cut) { el('#cutBtn').click(); continue; }
         const h = hint(g);
         if (h?.kind === 'place') await place(g, h.p, h.pos);
         else if (h?.kind === 'cut') await cut(g, h.p, h.seam, alive);
         else if (h?.kind === 'remove') await lift(g, h.p);
-        else if (h?.kind === 'pry' || h?.kind === 'join') await utopiaRepair(g, h.key, h.kind, alive);
-        else if (h?.kind === 'stuck' || h?.kind === 'unknown') {
-          log(isUtopia() ? 'Utopia: stuck — restarting.' : 'Stuck — restarting.');
-          el('#restartBtn')?.click();
-          await sleep(400);
-        } else el('#restartBtn')?.click();
+        else el('#restartBtn').click();
       }
     } catch (e) { if (e.message !== 'stopped') log('Solver: ' + e.message); }
     finally { if (run === me) run = 0; }
@@ -772,113 +599,19 @@
     rain: (to) => ({ from: to.clone().set(to.x + Math.random() * 10 - 5, 8 + Math.random() * 6, to.z - 4), arc: 0, dur: 0.9 }),
   };
 
-  // Mute every SND method, run fn, then restore.
-  function withMuted(g, fn) {
+  // Runs the game's clock forward with sound muted, so the arrival finishes at once.
+  function fastForward(g) {
     const muted = Object.entries(Object.getOwnPropertyDescriptors(g.SND))
       .filter(([, d]) => typeof d.value === 'function' && d.writable);
     muted.forEach(([k]) => { g.SND[k] = () => {}; });
-    try { return fn(); }
-    finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
-  }
-
-  // Runs the game's clock forward with sound muted, so the arrival finishes at once.
-  function fastForward(g) {
-    withMuted(g, () => {
+    try {
       for (let i = 0; i < 40 && (g.G.mode === 'intro' || g.G.mode === 'lift'); i++) g.advance(0.5);
-    });
+    } finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
   }
-
-  // Skip the scissors / tear cut cinematic by fast-forwarding the game clock until it ends.
-  function skipCutAnim(g) {
-    const G = g.G;
-    // Utopia hammer swing
-    const R = g.revolt?.R;
-    if (R?.action) {
-      withMuted(g, () => {
-        for (let i = 0; i < 60 && R.action; i++) g.advance(0.2);
-      });
-      return;
-    }
-    if (!G.cut || G.cut.mode !== 'anim') return;
-    withMuted(g, () => {
-      // Typical cut FX is a few seconds; step in chunks until the cut object is cleared.
-      for (let i = 0; i < 80 && G.cut && G.cut.mode === 'anim'; i++) g.advance(0.2);
-      // After the anim, halves still fly to the rack — nudge that too.
-      for (let i = 0; i < 20 && G.pieces.some(p => p.state === 'tween' || p.state === 'cutfx'); i++) g.advance(0.25);
-    });
-  }
-
-  // The game only stops showing "how to cut" after these keys are set (or after a real cut).
-  // Main: bp.cutKnown  |  Bin: bp.bin.cutKnown  — either works in bin because cutKnown() ORs them.
-  function markCutKnown() {
-    const keys = ['bp.cutKnown', 'bp.bin.cutKnown', 'bp.utopia.cutKnown', 'bp.utopia.bin.cutKnown'];
-    const write = (store) => {
-      try { keys.forEach(k => store.setItem(k, '1')); } catch {}
-    };
-    write(localStorage);
-    try { write(win().localStorage); } catch {}
-  }
-
-  // Make cutKnown() always true inside the game iframe while the mod is loaded.
-  // (The delayed cut-intro timeout still fires if it was scheduled before the key existed —
-  //  clearHint covers that case.)
-  function installCutKnownHook() {
-    try {
-      const W = win();
-      if (!W || W.__bpCutHook) return;
-      W.__bpCutHook = true;
-      const proto = W.Storage.prototype;
-      const orig = proto.getItem;
-      const known = new Set(['bp.cutKnown', 'bp.bin.cutKnown', 'bp.utopia.cutKnown', 'bp.utopia.bin.cutKnown']);
-      proto.getItem = function (key) {
-        if (known.has(key)) return '1';
-        return orig.call(this, key);
-      };
-      markCutKnown();
-    } catch {}
-  }
-
-  function clearHint() {
-    try {
-      const h = el('#hint');
-      if (!h) return;
-      h.textContent = '';
-      h.classList.remove('flash');
-      // gameText may keep a bound key on a child span
-      h.querySelectorAll('[data-i18n]').forEach(n => { n.textContent = ''; });
-    } catch {}
-  }
-
-  // Tracks when a bin round entered play so we can blank the delayed title/cut tips.
-  let binPlayStamp = 0, binPlayRound = -1;
 
   function intro(g) {
     const G = g.G;
-    installCutKnownHook();
-    markCutKnown();
-
-    // ---- Bin world ----
-    if (g.rescue && G.rescue) {
-      const R = G.rescue;
-      // Set before toPlay() so the title branch is skipped entirely.
-      if (cfg.intro !== 'normal') R.titled = true;
-
-      if (R.phase === 'play') {
-        if (R.T !== binPlayRound) {
-          binPlayRound = R.T;
-          binPlayStamp = performance.now();
-        }
-        // Title shows immediately; cut tip is scheduled ~2.7s later — blank both.
-        if (cfg.intro !== 'normal' && performance.now() - binPlayStamp < 7000) clearHint();
-      } else {
-        binPlayRound = -1;
-      }
-      return;
-    }
-
-    // ---- Main world: skip or custom arrival ----
-    if (cfg.intro === 'normal' || G.paused) return;
-    if (G.mode !== 'intro' && G.mode !== 'lift') return;
+    if (cfg.intro === 'normal' || G.paused || (g.rescue && G.rescue) || (G.mode !== 'intro' && G.mode !== 'lift')) return;
     fastForward(g);
     if (G.mode !== 'play' || cfg.intro === 'skip') return;
     const names = Object.keys(INTROS);
@@ -888,6 +621,7 @@
       p.state = 'tween';
       p.wp.copy(a.from);
       p.sc = s0;
+      // a negative start time staggers the blocks one after another
       p.tw = { from: a.from, to, s0, s1: G.rackScale, t: -i * 0.15, dur: a.dur, carryY: 0, arc: a.arc, lift: 0,
         done: () => { p.state = 'rack'; g.setMood(p, 'cheer', 0.8); } };
     });
@@ -904,8 +638,6 @@
       if (custom?.spec && G.spec !== custom.spec && G.mode !== 'restart') build();
       if (custom) el('#levelLabel').textContent = 'Custom';
       intro(g);
-      // Skip scissors/tear cut cinematics when intro is Skip or a custom style.
-      if (cfg.intro !== 'normal') skipCutAnim(g);
       G.pieces.forEach(paint);
       if (cfg.infinite && G.cutsTotal > 0) {
         if (G.cutsLeft < 9) G.cutsLeft = 9;
@@ -979,9 +711,28 @@
   /* ---------- 8. UI ---------- */
   const current = () => api()?.G.level || 1;
   const actions = {
+    min() { cfg.min = !cfg.min; panel.classList.toggle('min', cfg.min); saveCfg(); },
     load() { loadLevel(+$('#lv').value); },
     prev() { loadLevel(current() - 1); },
     next() { loadLevel(current() + 1); },
+    async enterBin() {
+      try {
+        const g = await waitFor(api);
+        if (g.G.rescue) return log('Already in the bin world.');
+        if (custom || g.G.level < 20) return log('Load level 20 or higher first.');
+        if (g.G.mode === 'title') el('#startBtn').click();
+        const bin = await waitFor(() => g.rescue?.canEnterBin() && g.rescue, 30000);
+        bin.enterBin();
+        log('Going into the bin…');
+      } catch { log('Cannot enter now. Finish or reset the current move first.'); }
+    },
+    leaveBin() {
+      const g = api();
+      if (!g?.G.rescue) return log('Not in the bin world.');
+      if (!g.rescue.canExitBin()) return log('Wait for the current animation, then try again.');
+      stop();
+      g.rescue.exitBin();
+    },
     builder() { renderBuilder(); modal.style.display = 'grid'; },
     leave() { custom ? exitCustom().then(() => log('Back to your normal game.')) : log('Not in a custom level.'); },
     async unlock() {
@@ -1022,14 +773,9 @@
   $('#intro').value = cfg.intro;
   $('#intro').onchange = e => {
     cfg.intro = e.target.value; saveCfg();
-    markCutKnown();
-    installCutKnownHook();
-    if (cfg.intro === 'skip') log('Skip: no intros, no cut tutorials (main + bin).');
-    else if (cfg.intro === 'normal') log('Normal intro. Cut tutorials still suppressed by the mod.');
-    else log('Custom intro on main levels. Bin title/cut tips skipped. Reset Board to preview.');
+    log(cfg.intro === 'normal' ? 'Normal intro.' : 'Intro changed. Press Reset Board to see it.');
   };
-  // Panel is always fully open (Shadow DOM — game CSS cannot collapse it).
-  cfg.min = false;
+  panel.classList.toggle('min', cfg.min);
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
   $('#inf').onchange = e => {
     cfg.infinite = e.target.checked; saveCfg();
@@ -1048,15 +794,15 @@
   const header = $('header');
   header.addEventListener('pointerdown', e => {
     if (e.target.closest('button')) return;
-    const box = host.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
+    const box = panel.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
     header.setPointerCapture(e.pointerId);
-    if (frame) frame.style.pointerEvents = 'none';
+    frame.style.pointerEvents = 'none';
     header.onpointermove = m => {
-      host.style.left = Math.max(0, Math.min(innerWidth - box.width, m.clientX - dx)) + 'px';
-      host.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - dy)) + 'px';
-      host.style.right = 'auto';
+      panel.style.left = Math.max(0, Math.min(innerWidth - box.width, m.clientX - dx)) + 'px';
+      panel.style.top = Math.max(0, Math.min(innerHeight - 40, m.clientY - dy)) + 'px';
+      panel.style.right = 'auto';
     };
-    header.onlostpointercapture = () => { header.onpointermove = null; if (frame) frame.style.pointerEvents = ''; };
+    header.onlostpointercapture = () => { header.onpointermove = null; frame.style.pointerEvents = ''; };
   });
 
   // A level in the address bar loads once on start, and again if the link changes.
@@ -1068,40 +814,19 @@
   }
   window.addEventListener('hashchange', () => openShared(location.hash));
 
-  window.__bpMod = { show: () => { host.style.display = 'block'; }, loadLevel, solve, stop, cfg };
-  function gameReady() {
-    const g = api();
-    if (!g || !g.G) return false;
-    const btn = el('#startBtn');
-    // Title: wait until Start is clickable. In-play / intro: API alone is enough.
-    if (btn && g.G.mode === 'title') return !btn.disabled;
-    return true;
-  }
-
-  function onGameReady() {
+  window.__bpMod = { show: () => { panel.style.display = ''; }, loadLevel, solve, stop, cfg };
+  frame.addEventListener('load', () => {
     custom = null;
-    return waitFor(gameReady, 45000)
+    waitFor(() => api() && !el('#startBtn').disabled, 30000)
       .then(() => {
         $('#lv').value = current();
-        markCutKnown();
-        installCutKnownHook();
-        log(
-          (isUtopia() ? 'Utopia connected' : 'Game connected') +
-          (IN_PLACE ? ' (in-place / paper door).' : '.')
-        );
+        log('Game connected.');
         const hash = shared;
         shared = '';
         openShared(hash);
       })
-      .catch(e => log('Connect failed: ' + e.message));
-  }
-
-  if (frame) {
-    frame.addEventListener('load', onGameReady);
-    frame.src = URL_;
-  } else {
-    // Already inside the live Utopia frame.
-    onGameReady();
-  }
+      .catch(e => log(e.message));
+  });
+  frame.src = URL_;
   requestAnimationFrame(upkeep);
 })();
