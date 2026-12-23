@@ -1,7 +1,19 @@
 (() => {
   'use strict';
   if (window.__bpMod) return window.__bpMod.show();
-  if (window !== window.top) return console.warn('Run this in the "top" console context.');
+  // Must run on the top page, not the game iframe. Chrome's console context
+  // dropdown (top of the Console panel) must say "top", not "utopia.html".
+  if (window !== window.top) {
+    console.warn(
+      '[Puzzle Mod] Wrong console context.\n' +
+      '1) At the top of Console, open the context dropdown (it may say "utopia.html").\n' +
+      '2) Choose "top".\n' +
+      '3) Paste this script again and press Enter.\n' +
+      'If there is no "top" entry, open utopia.html in its own tab first:\n' +
+      'https://aaffffffffff123-lang.github.io/block-puzzle/utopia.html'
+    );
+    return;
+  }
 
   const URL_ = location.href;
   const IS_UTOPIA = /utopia\.html/i.test(location.pathname + location.href);
@@ -143,7 +155,7 @@
     return new Promise(resolve => {
       frame.addEventListener('load', resolve, { once: true });
       win().location.reload();
-    }).then(() => waitFor(() => api() && !el('#startBtn').disabled, 30000));
+    }).then(() => waitFor(gameReady, 45000));
   }
 
   /* ---------- 3. levels ---------- */
@@ -1001,9 +1013,18 @@
   window.addEventListener('hashchange', () => openShared(location.hash));
 
   window.__bpMod = { show: () => { panel.style.display = ''; }, loadLevel, solve, stop, cfg };
+  function gameReady() {
+    const g = api();
+    if (!g || !g.G) return false;
+    const btn = el('#startBtn');
+    // Title: wait until Start is clickable. In-play / intro: API alone is enough.
+    if (btn && g.G.mode === 'title') return !btn.disabled;
+    return true;
+  }
+
   frame.addEventListener('load', () => {
     custom = null;
-    waitFor(() => api() && !el('#startBtn').disabled, 30000)
+    waitFor(gameReady, 45000)
       .then(() => {
         $('#lv').value = current();
         markCutKnown();
@@ -1013,7 +1034,7 @@
         shared = '';
         openShared(hash);
       })
-      .catch(e => log(e.message));
+      .catch(e => log('Connect failed: ' + e.message + ' — reload utopia.html and paste on top context.'));
   });
   frame.src = URL_;
   requestAnimationFrame(upkeep);
