@@ -957,7 +957,13 @@
   /* ---------- 8. UI ---------- */
   const current = () => api()?.G.level || 1;
   const actions = {
-    min() { cfg.min = !cfg.min; panel.classList.toggle('min', cfg.min); saveCfg(); },
+    min() {
+      cfg.min = !cfg.min;
+      panel.classList.toggle('min', cfg.min);
+      const b = panel.querySelector('[data-a=min]');
+      if (b) b.textContent = cfg.min ? '+' : '–';
+      saveCfg();
+    },
     load() { loadLevel(+$('#lv').value); },
     prev() { loadLevel(current() - 1); },
     next() { loadLevel(current() + 1); },
@@ -1007,7 +1013,10 @@
     else if (cfg.intro === 'normal') log('Normal intro. Cut tutorials still suppressed by the mod.');
     else log('Custom intro on main levels. Bin title/cut tips skipped. Reset Board to preview.');
   };
-  panel.classList.toggle('min', cfg.min);
+  // Always open expanded so the panel isn't stuck minimized.
+  cfg.min = false;
+  panel.classList.remove('min');
+  panel.querySelector('[data-a=min]').textContent = '–';
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
   $('#inf').onchange = e => {
     cfg.infinite = e.target.checked; saveCfg();
@@ -1025,6 +1034,11 @@
 
   const header = $('header');
   header.addEventListener('pointerdown', e => {
+    // Clicking the header while minimized expands it (no need to hit the tiny +).
+    if (cfg.min && !e.target.closest('button')) {
+      actions.min();
+      return;
+    }
     if (e.target.closest('button')) return;
     const box = panel.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
     header.setPointerCapture(e.pointerId);
