@@ -5,7 +5,7 @@
 
   const URL_ = location.href;
   const MAX = 30, PID = 9001, CFG_KEY = 'bpmod.cfg';
-  const cfg = { skin: 'default', custom: '#ff3df2', auto: false, infinite: true, min: false };
+  const cfg = { skin: 'default', custom: '#ff3df2', auto: false, infinite: true, min: false, intro: 'normal' };
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY))); } catch {}
   const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {} };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -70,6 +70,13 @@
         </select>
         <input type="color" id="color">
       </div>
+      <h4>🎬 Intro</h4>
+      <div class="row"><select id="intro">
+        <option value="normal">Normal</option><option value="skip">Skip it</option>
+        <option value="drop">Sky Drop</option><option value="pop">Pop In</option>
+        <option value="burst">Board Burst</option><option value="slide">Side Slide</option>
+        <option value="rain">Block Rain</option><option value="random">Random</option>
+      </select></div>
       <h4>Utilities</h4>
       <div class="row"><button data-a="reset">↺ Reset Board</button><button data-a="style">✨ Classic / Current</button></div>
       <div id="log"></div>
@@ -556,6 +563,44 @@
     m.limbMat.color.copy(c).multiplyScalar(0.55);
   }
 
+  /* ---------- 5b. intros ---------- */
+  // Each entry says where a block starts before it flies to its place.
+  const INTROS = {
+    drop: (to) => ({ from: to.clone().setY(9), arc: 0, dur: 0.6 }),
+    pop: (to) => ({ from: to.clone(), s0: 0.01, arc: 1.2, dur: 0.45 }),
+    burst: (to) => ({ from: to.clone().set(0, 0.5, 0), s0: 0.1, arc: 3.5, dur: 0.8 }),
+    slide: (to, i) => ({ from: to.clone().setX(to.x + (i % 2 ? 14 : -14)), arc: 0, dur: 0.7 }),
+    rain: (to) => ({ from: to.clone().set(to.x + Math.random() * 10 - 5, 8 + Math.random() * 6, to.z - 4), arc: 0, dur: 0.9 }),
+  };
+
+  // Runs the game's clock forward with sound muted, so the arrival finishes at once.
+  function fastForward(g) {
+    const muted = Object.entries(Object.getOwnPropertyDescriptors(g.SND))
+      .filter(([, d]) => typeof d.value === 'function' && d.writable);
+    muted.forEach(([k]) => { g.SND[k] = () => {}; });
+    try {
+      for (let i = 0; i < 40 && (g.G.mode === 'intro' || g.G.mode === 'lift'); i++) g.advance(0.5);
+    } finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
+  }
+
+  function intro(g) {
+    const G = g.G;
+    if (cfg.intro === 'normal' || G.paused || (g.rescue && G.rescue) || (G.mode !== 'intro' && G.mode !== 'lift')) return;
+    fastForward(g);
+    if (G.mode !== 'play' || cfg.intro === 'skip') return;
+    const names = Object.keys(INTROS);
+    const style = cfg.intro === 'random' ? names[Math.floor(Math.random() * names.length)] : cfg.intro;
+    G.pieces.filter(p => p.m && p.spot && !p.pos && !p.discarded).forEach((p, i) => {
+      const to = p.spot.clone(), a = INTROS[style](to, i), s0 = a.s0 ?? G.rackScale;
+      p.state = 'tween';
+      p.wp.copy(a.from);
+      p.sc = s0;
+      // a negative start time staggers the blocks one after another
+      p.tw = { from: a.from, to, s0, s1: G.rackScale, t: -i * 0.15, dur: a.dur, carryY: 0, arc: a.arc, lift: 0,
+        done: () => { p.state = 'rack'; g.setMood(p, 'cheer', 0.8); } };
+    });
+  }
+
   /* ---------- 6. per-frame upkeep (survives iframe reloads) ---------- */
   function upkeep() {
     requestAnimationFrame(upkeep);
@@ -566,6 +611,7 @@
       // Restart and Next rebuild a normal level; put the custom one back.
       if (custom?.spec && G.spec !== custom.spec && G.mode !== 'restart') build();
       if (custom) el('#levelLabel').textContent = 'Custom';
+      intro(g);
       G.pieces.forEach(paint);
       if (cfg.infinite && G.cutsTotal > 0) {
         if (G.cutsLeft < 9) G.cutsLeft = 9;
@@ -680,6 +726,11 @@
   $('#inf').checked = cfg.infinite;
   $('#skin').value = cfg.skin;
   $('#color').value = cfg.custom;
+  $('#intro').value = cfg.intro;
+  $('#intro').onchange = e => {
+    cfg.intro = e.target.value; saveCfg();
+    log(cfg.intro === 'normal' ? 'Normal intro.' : 'Intro changed. Press Reset Board to see it.');
+  };
   panel.classList.toggle('min', cfg.min);
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
   $('#inf').onchange = e => {
