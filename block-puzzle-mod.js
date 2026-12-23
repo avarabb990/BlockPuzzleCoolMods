@@ -463,6 +463,8 @@
     pointer('pointerup', b);
     await sleep(60);
     if (G.cut && G.cut.mode === 'aim' && G.cut.p === p) g.startCutFx(p, { ...seam, dir: 1 }); // fallback
+    // Skip the long scissors/tear cinematic when intros are skipped.
+    if (cfg.intro !== 'normal') skipCutAnim(g);
   }
 
   const idle = G => !G.hold && !G.dropping && !G.lift && !G.restartSweep && !G.restartQueued && !(G.cut?.mode === 'anim')
@@ -635,14 +637,32 @@
     rain: (to) => ({ from: to.clone().set(to.x + Math.random() * 10 - 5, 8 + Math.random() * 6, to.z - 4), arc: 0, dur: 0.9 }),
   };
 
-  // Runs the game's clock forward with sound muted, so the arrival finishes at once.
-  function fastForward(g) {
+  // Mute every SND method, run fn, then restore.
+  function withMuted(g, fn) {
     const muted = Object.entries(Object.getOwnPropertyDescriptors(g.SND))
       .filter(([, d]) => typeof d.value === 'function' && d.writable);
     muted.forEach(([k]) => { g.SND[k] = () => {}; });
-    try {
+    try { return fn(); }
+    finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
+  }
+
+  // Runs the game's clock forward with sound muted, so the arrival finishes at once.
+  function fastForward(g) {
+    withMuted(g, () => {
       for (let i = 0; i < 40 && (g.G.mode === 'intro' || g.G.mode === 'lift'); i++) g.advance(0.5);
-    } finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
+    });
+  }
+
+  // Skip the scissors / tear cut cinematic by fast-forwarding the game clock until it ends.
+  function skipCutAnim(g) {
+    const G = g.G;
+    if (!G.cut || G.cut.mode !== 'anim') return;
+    withMuted(g, () => {
+      // Typical cut FX is a few seconds; step in chunks until the cut object is cleared.
+      for (let i = 0; i < 80 && G.cut && G.cut.mode === 'anim'; i++) g.advance(0.2);
+      // After the anim, halves still fly to the rack — nudge that too.
+      for (let i = 0; i < 20 && G.pieces.some(p => p.state === 'tween' || p.state === 'cutfx'); i++) g.advance(0.25);
+    });
   }
 
   // The game only stops showing "how to cut" after these keys are set (or after a real cut).
@@ -742,6 +762,8 @@
       if (custom?.spec && G.spec !== custom.spec && G.mode !== 'restart') build();
       if (custom) el('#levelLabel').textContent = 'Custom';
       intro(g);
+      // Skip scissors/tear cut cinematics when intro is Skip or a custom style.
+      if (cfg.intro !== 'normal') skipCutAnim(g);
       G.pieces.forEach(paint);
       if (cfg.infinite && G.cutsTotal > 0) {
         if (G.cutsLeft < 9) G.cutsLeft = 9;
