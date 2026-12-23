@@ -4,11 +4,17 @@
   if (window !== window.top) return console.warn('Run this in the "top" console context.');
 
   const URL_ = location.href;
+  const IS_UTOPIA = /utopia\.html/i.test(location.pathname + location.href);
+  const PREFIX = IS_UTOPIA ? 'bp.utopia.' : 'bp.';
+  const LEVEL_KEY = PREFIX + 'level';
+  const CLEAR_KEY = PREFIX + 'clear';
+  const CLEAR_DB = IS_UTOPIA ? 'bp.utopia.clears' : 'bp.clears';
   const MAX = 30, PID = 9001, CFG_KEY = 'bpmod.cfg';
   const cfg = { skin: 'default', custom: '#ff3df2', auto: false, infinite: true, min: false, intro: 'normal' };
   try { Object.assign(cfg, JSON.parse(localStorage.getItem(CFG_KEY))); } catch {}
   const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {} };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const isUtopia = () => IS_UTOPIA || !!(api()?.revolt);
 
   /* ---------- 1. stop the original page, move the game into an iframe ---------- */
   try { window.__bp?.manual(true); window.__bp?.SND.suspend(); } catch {}
@@ -46,7 +52,7 @@
   const panel = document.createElement('div');
   panel.id = 'mm';
   panel.innerHTML = `
-    <header><span>🧩 Puzzle Mod</span><button data-a="min">–</button></header>
+    <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span><button data-a="min">–</button></header>
     <main>
       <h4>Level</h4>
       <div class="row"><input id="lv" type="number" min="1" max="${MAX}" value="1"><button data-a="load">Load Level</button></div>
@@ -145,13 +151,13 @@
   // (localStorage bp.clear + IndexedDB bp.clears), so all of them must agree.
   async function writeFrontier(L) {
     const S = win().localStorage;
-    S.setItem('bp.level', String(L));
+    S.setItem(LEVEL_KEY, String(L));
     try {
-      const r = JSON.parse(S.getItem('bp.clear'));
-      if (r) { r.frontier = L; S.setItem('bp.clear', JSON.stringify(r)); }
+      const r = JSON.parse(S.getItem(CLEAR_KEY));
+      if (r) { r.frontier = L; S.setItem(CLEAR_KEY, JSON.stringify(r)); }
     } catch {}
     await new Promise(resolve => {
-      const open = win().indexedDB.open('bp.clears', 1);
+      const open = win().indexedDB.open(CLEAR_DB, 1);
       open.onupgradeneeded = () => open.result.createObjectStore('progress');
       open.onerror = resolve;
       open.onsuccess = () => {
@@ -173,13 +179,13 @@
   }
 
   /* ---------- 3b. save backup / restore ---------- */
-  const SLOT = 'bpmod.backup';
-  const gameKeys = S => Object.keys(S).filter(k => k.startsWith('bp.'));
+  const SLOT = IS_UTOPIA ? 'bpmod.utopia.backup' : 'bpmod.backup';
+  const gameKeys = S => Object.keys(S).filter(k => k.startsWith(PREFIX) || (!IS_UTOPIA && k.startsWith('bp.') && !k.startsWith('bp.utopia.')));
 
   // Reads (no argument), replaces (object) or deletes (null) the IndexedDB checkpoint.
   function checkpoint(value) {
     return new Promise((resolve, reject) => {
-      const open = win().indexedDB.open('bp.clears', 1);
+      const open = win().indexedDB.open(CLEAR_DB, 1);
       open.onupgradeneeded = () => open.result.createObjectStore('progress');
       open.onerror = () => reject(new Error('could not open the save database'));
       open.onsuccess = () => {
@@ -209,7 +215,7 @@
     a.download = `block-puzzle-save-${data.date.slice(0, 19).replace(/[:T]/g, '-')}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    log(`Backed up level ${data.local['bp.level'] || 1} (file downloaded${slot ? ' + quick slot' : ''}).`);
+    log(`Backed up level ${data.local[LEVEL_KEY] || 1} (file downloaded${slot ? ' + quick slot' : ''}).`);
   }
 
   async function restore(text) {
@@ -225,10 +231,10 @@
       g.manual(true); // freeze the running game so it can't write over the restored save
       const S = win().localStorage;
       gameKeys(S).forEach(k => S.removeItem(k));
-      for (const [k, v] of Object.entries(data.local)) if (k.startsWith('bp.')) S.setItem(k, v);
+      for (const [k, v] of Object.entries(data.local)) if (k.startsWith(PREFIX) || k.startsWith('bp.')) S.setItem(k, v);
       await checkpoint(data.checkpoint ?? null);
       await reload();
-      log(`Save restored (level ${data.local['bp.level'] || 1}).`);
+      log(`Save restored (level ${data.local[LEVEL_KEY] || data.local['bp.level'] || 1}).`);
     } catch (e) {
       api()?.manual(false);
       log('Restore failed: ' + e.message);
@@ -467,13 +473,69 @@
     if (cfg.intro !== 'normal') skipCutAnim(g);
   }
 
-  const idle = G => !G.hold && !G.dropping && !G.lift && !G.restartSweep && !G.restartQueued && !(G.cut?.mode === 'anim')
-    && !G.pieces.some(p => ['tween', 'drop', 'cutfx', 'run', 'held'].includes(p.state));
+  const idle = G => {
+    try {
+      const R = api()?.revolt?.R;
+      if (R?.action || R?.pending && R?.tool && false) { /* pending is ok while planning */ }
+      if (R?.action) return false;
+    } catch {}
+    return !G.hold && !G.dropping && !G.lift && !G.restartSweep && !G.restartQueued && !(G.cut?.mode === 'anim')
+      && G.mode !== 'rebuild' && G.mode !== 'stack'
+      && !G.pieces.some(p => ['tween', 'drop', 'cutfx', 'run', 'held'].includes(p.state));
+  };
 
   function hint(g) { // same solver as the game's Hint button, with the real cut budget
+    // Utopia: hammer-repair planner (place / remove / pry / join)
+    if (isUtopia() && g.revolt?.planHint) {
+      try {
+        const R = g.revolt.R;
+        return g.revolt.planHint(g.G.pieces, R.area, g.G.N, g.G.cutsLeft, R.pending, R.goal, null);
+      } catch {}
+    }
     const G = g.G, real = G.cutsLeft;
     G.cutsLeft = Math.min(real, G.cutsTotal);
     try { return g.findHint(null); } finally { G.cutsLeft = real; }
+  }
+
+  // Utopia hammer: pry a rim tile or join a pending rail (key is "x,y").
+  async function utopiaRepair(g, key, kind, alive) {
+    const R = g.revolt?.R;
+    if (!R || !key) return;
+    // Turn the hammer on (cut button is rebound to rvTool in Utopia).
+    if (!R.tool) {
+      el('#cutBtn')?.click();
+      await sleep(40);
+    }
+    R.hint = key; // first click on this tile strikes immediately
+    R.aim = key;
+    // Screen position of the board cell
+    let x, y;
+    if (typeof key === 'string' && key.includes(',')) {
+      [x, y] = key.split(',').map(Number);
+    } else {
+      // numeric-ish fallback
+      x = Number(key); y = 0;
+    }
+    const n = g.G.N, cs = g.BOARD.cs, surf = g.BOARD.surf;
+    const s = g.screenOf(vec(g, (x - n / 2 + 0.5) * cs, surf + 0.2, (y - n / 2 + 0.5) * cs));
+    pointer('pointerdown', s);
+    pointer('pointerup', s);
+    await sleep(30);
+    // If still not acting, force the action the way the game would after a confirmed aim
+    if (!R.action && R.choices?.has?.(key)) {
+      try {
+        if (R.pending) {
+          R.action = { kind: 'join', k: key, t: 0, blows: 0 };
+        } else {
+          R.action = { kind: 'pry', k: key, t: 0, blows: 0, hinted: true };
+        }
+      } catch {}
+    }
+    // Fast-forward the hammer swing / rail break
+    withMuted(g, () => {
+      for (let i = 0; i < 60 && alive() && (R.action || g.G.pieces.some(p => p.state === 'tween')); i++) g.advance(0.2);
+    });
+    if (R.tool) el('#cutBtn')?.click(); // put the hammer away
   }
 
   let run = 0;
@@ -574,13 +636,18 @@
           continue;
         }
         if (g.isFull()) continue;
-        if (G.cut) { el('#cutBtn').click(); continue; }
+        // Utopia: cut button is the hammer — only exit cut-mode on main/bin
+        if (G.cut && !isUtopia()) { el('#cutBtn').click(); continue; }
         const h = hint(g);
         if (h?.kind === 'place') await place(g, h.p, h.pos);
         else if (h?.kind === 'cut') await cut(g, h.p, h.seam, alive);
         else if (h?.kind === 'remove') await lift(g, h.p);
-        else if (h?.kind === 'stuck') el('#restartBtn')?.click();
-        else el('#restartBtn')?.click();
+        else if (h?.kind === 'pry' || h?.kind === 'join') await utopiaRepair(g, h.key, h.kind, alive);
+        else if (h?.kind === 'stuck' || h?.kind === 'unknown') {
+          log(isUtopia() ? 'Utopia: stuck — restarting.' : 'Stuck — restarting.');
+          el('#restartBtn')?.click();
+          await sleep(400);
+        } else el('#restartBtn')?.click();
       }
     } catch (e) { if (e.message !== 'stopped') log('Solver: ' + e.message); }
     finally { if (run === me) run = 0; }
@@ -656,6 +723,14 @@
   // Skip the scissors / tear cut cinematic by fast-forwarding the game clock until it ends.
   function skipCutAnim(g) {
     const G = g.G;
+    // Utopia hammer swing
+    const R = g.revolt?.R;
+    if (R?.action) {
+      withMuted(g, () => {
+        for (let i = 0; i < 60 && R.action; i++) g.advance(0.2);
+      });
+      return;
+    }
     if (!G.cut || G.cut.mode !== 'anim') return;
     withMuted(g, () => {
       // Typical cut FX is a few seconds; step in chunks until the cut object is cleared.
@@ -668,11 +743,9 @@
   // The game only stops showing "how to cut" after these keys are set (or after a real cut).
   // Main: bp.cutKnown  |  Bin: bp.bin.cutKnown  — either works in bin because cutKnown() ORs them.
   function markCutKnown() {
+    const keys = ['bp.cutKnown', 'bp.bin.cutKnown', 'bp.utopia.cutKnown', 'bp.utopia.bin.cutKnown'];
     const write = (store) => {
-      try {
-        store.setItem('bp.cutKnown', '1');
-        store.setItem('bp.bin.cutKnown', '1');
-      } catch {}
+      try { keys.forEach(k => store.setItem(k, '1')); } catch {}
     };
     write(localStorage);
     try { write(win().localStorage); } catch {}
@@ -688,8 +761,9 @@
       W.__bpCutHook = true;
       const proto = W.Storage.prototype;
       const orig = proto.getItem;
+      const known = new Set(['bp.cutKnown', 'bp.bin.cutKnown', 'bp.utopia.cutKnown', 'bp.utopia.bin.cutKnown']);
       proto.getItem = function (key) {
-        if (key === 'bp.cutKnown' || key === 'bp.bin.cutKnown') return '1';
+        if (known.has(key)) return '1';
         return orig.call(this, key);
       };
       markCutKnown();
@@ -934,7 +1008,7 @@
         $('#lv').value = current();
         markCutKnown();
         installCutKnownHook();
-        log('Game connected.');
+        log(isUtopia() ? 'Utopia connected.' : 'Game connected.');
         const hash = shared;
         shared = '';
         openShared(hash);
