@@ -7,6 +7,7 @@ An unofficial mod menu for the browser game [Block Puzzle](https://aaffffffffff1
 - Auto-solver with optional auto-advance
 - Infinite scissors
 - Block skins and a custom color picker
+- Skip the intro or swap in a custom animation
 - Level builder with share links and level codes
 - Save backup and restore
 - Reset board and Classic / Current effect toggle
