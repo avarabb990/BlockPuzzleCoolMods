@@ -29,16 +29,17 @@
   let frame = null;
 
   const panelCss = `
-    #mm{position:fixed;top:70px;right:12px;width:264px;z-index:2147483646;background:#15171eee;color:#e8eaf2;border:1px solid #333a4a;
-      border-radius:12px;font:13px system-ui,sans-serif;box-shadow:0 10px 30px #0008;user-select:none}
-    #mm header{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;cursor:move;font-weight:700;touch-action:none}
-    #mm main{padding:0 10px 10px;max-height:calc(100vh - 130px);overflow:auto}
-    #mm.min main{display:none}
+    #mm{position:fixed!important;top:60px!important;right:12px!important;left:auto!important;width:290px!important;z-index:2147483646!important;
+      background:#15171ef5!important;color:#e8eaf2!important;border:2px solid #3DDC78!important;
+      border-radius:12px!important;font:13px system-ui,sans-serif!important;box-shadow:0 12px 40px #000a!important;user-select:none!important;
+      display:block!important;max-height:none!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important}
+    #mm header{display:flex!important;justify-content:space-between;align-items:center;padding:10px 12px;cursor:move;font-weight:700;touch-action:none}
+    #mm main{display:block!important;padding:0 12px 12px!important;max-height:70vh!important;overflow:auto!important;visibility:visible!important;opacity:1!important}
     #mm .row{display:flex;gap:6px;margin-top:6px;align-items:center}
     #mm button,#mm input[type=number],#mm select{background:#242938;color:inherit;border:1px solid #3a4155;border-radius:7px;padding:6px 8px;font:inherit;min-width:0}
     #mm button{cursor:pointer;flex:1}
     #mm button:hover{background:#303750}
-    #mm header button{flex:none;padding:0 8px}
+    #mm header button{flex:none;padding:4px 10px;font-size:16px;line-height:1}
     #mm input[type=number]{flex:1;width:60px}
     #mm select{flex:1}
     #mm input[type=color]{width:42px;height:30px;padding:0;border:0;background:none}
@@ -68,7 +69,7 @@
   const panel = document.createElement('div');
   panel.id = 'mm';
   panel.innerHTML = `
-    <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span><button data-a="min">–</button></header>
+    <header><span>🧩 ${IS_UTOPIA ? 'Utopia Mod' : 'Puzzle Mod'}</span><button data-a="min" title="Hide/show">–</button></header>
     <main>
       <h4>Level</h4>
       <div class="row"><input id="lv" type="number" min="1" max="${MAX}" value="1"><button data-a="load">Load Level</button></div>
@@ -958,11 +959,22 @@
   const current = () => api()?.G.level || 1;
   const actions = {
     min() {
+      // Collapse only via inline style; always recoverable by clicking header or +
       cfg.min = !cfg.min;
-      panel.classList.toggle('min', cfg.min);
+      const main = panel.querySelector('main');
+      if (main) {
+        if (cfg.min) {
+          main.style.setProperty('display', 'none', 'important');
+        } else {
+          main.style.setProperty('display', 'block', 'important');
+          main.style.setProperty('padding', '0 12px 12px', 'important');
+          main.style.setProperty('max-height', '70vh', 'important');
+          main.style.setProperty('overflow', 'auto', 'important');
+        }
+      }
       const b = panel.querySelector('[data-a=min]');
       if (b) b.textContent = cfg.min ? '+' : '–';
-      saveCfg();
+      // Don't persist minimized — always reopen expanded next paste.
     },
     load() { loadLevel(+$('#lv').value); },
     prev() { loadLevel(current() - 1); },
@@ -1013,10 +1025,20 @@
     else if (cfg.intro === 'normal') log('Normal intro. Cut tutorials still suppressed by the mod.');
     else log('Custom intro on main levels. Bin title/cut tips skipped. Reset Board to preview.');
   };
-  // Always open expanded so the panel isn't stuck minimized.
+  // Always open expanded — ignore any saved minimized state.
   cfg.min = false;
+  try {
+    const raw = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+    raw.min = false;
+    localStorage.setItem(CFG_KEY, JSON.stringify(raw));
+  } catch {}
   panel.classList.remove('min');
-  panel.querySelector('[data-a=min]').textContent = '–';
+  const mainEl = panel.querySelector('main');
+  if (mainEl) mainEl.style.cssText = 'display:block!important;padding:0 12px 12px;max-height:calc(100vh - 130px);overflow:auto';
+  const minBtn = panel.querySelector('[data-a=min]');
+  if (minBtn) minBtn.textContent = '–';
+  panel.style.display = 'block';
+  panel.style.zIndex = '2147483646';
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
   $('#inf').onchange = e => {
     cfg.infinite = e.target.checked; saveCfg();
