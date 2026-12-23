@@ -645,9 +645,45 @@
     } finally { muted.forEach(([k, d]) => { g.SND[k] = d.value; }); }
   }
 
+  // Mark the scissors tutorial as seen so the game stops showing "how to cut" tips
+  // (main board uses bp.cutKnown; bin world uses bp.bin.cutKnown).
+  function markCutKnown(g) {
+    const write = (store, key) => { try { store.setItem(key, '1'); } catch {} };
+    write(localStorage, 'bp.cutKnown');
+    write(localStorage, 'bp.bin.cutKnown');
+    try {
+      const S = win().localStorage;
+      write(S, 'bp.cutKnown');
+      write(S, 'bp.bin.cutKnown');
+    } catch {}
+  }
+
+  // Clear the bottom hint line (title / cut intro / etc.).
+  function clearHint() {
+    try {
+      const h = el('#hint');
+      if (h) { h.textContent = ''; h.classList.remove('flash'); }
+    } catch {}
+  }
+
   function intro(g) {
     const G = g.G;
-    if (cfg.intro === 'normal' || G.paused || (g.rescue && G.rescue) || (G.mode !== 'intro' && G.mode !== 'lift')) return;
+    if (cfg.intro === 'normal' || G.paused) return;
+
+    // Always silence cut tutorials when the player chose Skip or a custom intro.
+    markCutKnown(g);
+
+    // ---- Bin world: no block fly-in styles, but skip title + cut tips ----
+    if (g.rescue && G.rescue) {
+      const R = G.rescue;
+      R.titled = true; // prevents rescue.title on first visit of a round
+      // Dismiss any cut-intro / title text the game just posted.
+      if (R.phase === 'play' || G.mode === 'play') clearHint();
+      return;
+    }
+
+    // ---- Main world: skip or custom arrival ----
+    if (G.mode !== 'intro' && G.mode !== 'lift') return;
     fastForward(g);
     if (G.mode !== 'play' || cfg.intro === 'skip') return;
     const names = Object.keys(INTROS);
@@ -791,7 +827,14 @@
   $('#intro').value = cfg.intro;
   $('#intro').onchange = e => {
     cfg.intro = e.target.value; saveCfg();
-    log(cfg.intro === 'normal' ? 'Normal intro.' : 'Intro changed. Press Reset Board to see it.');
+    if (cfg.intro !== 'normal') {
+      markCutKnown(api());
+      log(cfg.intro === 'skip'
+        ? 'Intros + cut tutorials skipped (main & bin).'
+        : 'Intro style set. Cut tutorials skipped. Reset Board to preview on main levels.');
+    } else {
+      log('Normal intro.');
+    }
   };
   panel.classList.toggle('min', cfg.min);
   $('#auto').onchange = e => { cfg.auto = e.target.checked; saveCfg(); };
@@ -838,6 +881,7 @@
     waitFor(() => api() && !el('#startBtn').disabled, 30000)
       .then(() => {
         $('#lv').value = current();
+        if (cfg.intro !== 'normal') markCutKnown(api());
         log('Game connected.');
         const hash = shared;
         shared = '';
